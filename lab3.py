@@ -20,7 +20,9 @@ def save(fig, name):
 rng = np.random.default_rng(67)
 a = rng.normal(0, 1, 1000)
 b = rng.uniform(-3, 3, 1000)
-c = np.concatenate([rng.normal(-2, 0.5, 500), rng.normal(2, 0.5, 500)])
+c1 = rng.normal(-2, 0.5, 500)
+c2 = rng.normal(2, 0.5, 500)
+c = np.concatenate([c1, c2])
 rng.shuffle(c)
 samples = pd.DataFrame({"A": a, "B": b, "C": c})
 samples.to_csv(out / "samples.csv", index=False)
@@ -30,8 +32,11 @@ iris = data.data.copy()
 features = ["sepal_length", "sepal_width", "petal_length", "petal_width"]
 iris.columns = features
 names = data.target_names
-iris["species"] = names[data.target]
-counts = iris["species"].value_counts().reindex(names)
+species = []
+for number in data.target:
+    species.append(names[number])
+iris["species"] = species
+counts = iris["species"].value_counts()[names]
 print(iris.head())
 print("Размер:", iris.shape)
 print(iris.dtypes)
@@ -41,8 +46,15 @@ print(counts)
 
 # 2. Характеристики выборок
 def summary(table):
-    result = table.describe().T
-    result = result.rename(columns={"50%": "median"})
+    result = pd.DataFrame()
+    result["count"] = table.count()
+    result["mean"] = table.mean()
+    result["std"] = table.std()
+    result["min"] = table.min()
+    result["25%"] = table.quantile(0.25)
+    result["median"] = table.median()
+    result["75%"] = table.quantile(0.75)
+    result["max"] = table.max()
     result["R"] = result["max"] - result["min"]
     result["IQR"] = result["75%"] - result["25%"]
     return result
@@ -52,13 +64,17 @@ stats = summary(samples)
 iris_stats = summary(iris[features])
 lengths = {}
 for name in names:
-    lengths[name] = iris.loc[iris["species"] == name, "petal_length"].to_numpy()
-by_species = summary(pd.DataFrame(lengths))
+    group = iris[iris["species"] == name]
+    lengths[name] = group["petal_length"].tolist()
 
-for filename, table in [("samples_stats", stats), ("iris_stats", iris_stats),
-                        ("petal_length", by_species)]:
-    print(table.round(4).to_string())
-    table.to_csv(out / (filename + ".csv"))
+by_species = summary(pd.DataFrame(lengths))
+print(stats.round(4).to_string())
+print(iris_stats.round(4).to_string())
+print(by_species.round(4).to_string())
+
+stats.to_csv(out / "samples_stats.csv")
+iris_stats.to_csv(out / "iris_stats.csv")
+by_species.to_csv(out / "petal_length.csv")
 
 ordered = np.sort(a)
 print("Начало и конец ряда A:", ordered[:5], ordered[-5:])
@@ -66,10 +82,12 @@ print("Наибольшее стандартное отклонение:", stats
 print("Наибольший IQR:", iris_stats["IQR"].idxmax())
 
 # 3.1. Общие границы для всех трех выборок
-edges = np.linspace(samples.min().min(), samples.max().max(), 21)
+edges = np.linspace(min(a.min(), b.min(), c.min()), max(a.max(), b.max(), c.max()), 21)
 fig, axes = plt.subplots(1, 3, figsize=(13, 4))
 fig.suptitle("Распределения выборок A, B и C")
-for ax, name in zip(axes, samples):
+for i in range(3):
+    ax = axes[i]
+    name = samples.columns[i]
     x = samples[name]
     ax.hist(x, bins=edges, edgecolor="white")
     ax.axvline(x.mean(), color="darkred", lw=3, label="Среднее")
@@ -82,14 +100,20 @@ save(fig, "hist")
 # 3.2. Меняем только число интервалов
 fig, axes = plt.subplots(1, 3, figsize=(13, 4))
 fig.suptitle("Выборка C при разном числе интервалов")
-for ax, k in zip(axes, [5, 15, 40]):
+intervals = [5, 15, 40]
+for i in range(3):
+    ax = axes[i]
+    k = intervals[i]
     ax.hist(c, bins=k, range=(c.min(), c.max()), edgecolor="white")
     ax.set(title=f"Интервалов — {k}", xlabel="Значение (безразмерное)",
            ylabel="Число наблюдений")
 save(fig, "bins")
 
 # 3.3. Число растений каждого вида
-labels = [f"{n} ({n / len(iris):.1%})" for n in counts]
+labels = []
+for n in counts:
+    percent = round(n / len(iris) * 100, 1)
+    labels.append(f"{n} ({percent}%)")
 title = "Число растений по видам"
 fig, ax = plt.subplots()
 bars = ax.bar(names, counts)
@@ -150,19 +174,34 @@ print("Самая сильная связь:", pair, best)
 # 3.8. Эмпирические функции распределения
 def ecdf(groups, title, xlabel, filename):
     fig, ax = plt.subplots(figsize=(9, 5))
-    left = min(min(x) for x in groups.values()) - 0.2
-    right = max(max(x) for x in groups.values()) + 0.2
+    all_values = []
+    for name in groups:
+        all_values.extend(groups[name])
+    left = min(all_values) - 0.2
+    right = max(all_values) + 0.2
+
     ax.axhline(0.5, color="gray", ls="--")
     if filename == "ecdf_iris":
         ax.axvline(4, color="gray", ls=":")
-    for name, x in groups.items():
-        values = np.sort(x)
-        n = len(x)
-        shares = np.arange(1, n + 1) / n
-        median = np.median(x)
-        line, = ax.step(np.r_[left, values, right], np.r_[0, shares, 1],
-                        where="post", label=f"{name}, медиана {median:.3f}")
-        ax.scatter(median, 0.5, color=line.get_color(), edgecolor="black", zorder=4)
+    for name in groups:
+        values = sorted(groups[name])
+        n = len(values)
+        median = np.median(values)
+
+        # До первого значения доля равна 0. Каждый элемент добавляет 1/n.
+        x = [left]
+        y = [0]
+        for i in range(n):
+            x.append(values[i])
+            y.append((i + 1) / n)
+        x.append(right)
+        y.append(1)
+
+        label = f"{name}, медиана {median:.3f}"
+        lines = ax.step(x, y, where="post", label=label)
+        color = lines[0].get_color()
+        ax.scatter(median, 0.5, color=color, edgecolor="black", zorder=4)
+
     ax.set(title=title, xlabel=xlabel, ylabel="Накопленная доля",
            xlim=(left, right), ylim=(0, 1), yticks=np.linspace(0, 1, 11))
     ax.grid(alpha=0.25)
@@ -170,12 +209,16 @@ def ecdf(groups, title, xlabel, filename):
     save(fig, filename)
 
 
-ecdf(samples.to_dict("list"), "Эмпирические функции распределения A, B и C",
+ecdf(samples, "Эмпирические функции распределения A, B и C",
      "Значение (безразмерное)", "ecdf_samples")
 ecdf(lengths, "Распределение длины лепестка по видам", "Длина лепестка, см", "ecdf_iris")
-for name, x in lengths.items():
-    count = np.sum(x <= 4)
-    print(name, "до 4 см включительно:", count, "из", len(x), count / len(x))
+for name in names:
+    count = 0
+    for length in lengths[name]:
+        if length <= 4:
+            count += 1
+    n = len(lengths[name])
+    print(name, "до 4 см включительно:", count, "из", n, count / n)
 
 # 4. Наблюдения и гипотеза приведены в README.md.
 
@@ -183,9 +226,10 @@ for name, x in lengths.items():
 x = lengths["versicolor"]
 n = len(x)
 original = [np.mean(x), np.median(x)]
-print("Исходные среднее и медиана:", *original)
+print("Исходные среднее и медиана:", original[0], original[1])
 rows = []
 for i in range(1000):
+    # Одно и то же значение можно выбрать несколько раз.
     sample = rng.choice(x, size=n, replace=True)
     rows.append([np.mean(sample), np.median(sample)])
 boot = pd.DataFrame(rows, columns=["mean", "median"])
@@ -194,10 +238,15 @@ print("Стандартные отклонения оценок:", boot.std())
 
 fig, axes = plt.subplots(1, 2, figsize=(10, 4))
 fig.suptitle("Длина лепестка versicolor. Результаты 1000 повторов")
-edges = np.linspace(boot.min().min(), boot.max().max(), 21)
-for i, title in enumerate(["Среднее", "Медиана"]):
+left = min(boot["mean"].min(), boot["median"].min())
+right = max(boot["mean"].max(), boot["median"].max())
+edges = np.linspace(left, right, 21)
+titles = ["Среднее", "Медиана"]
+for i in range(2):
     ax = axes[i]
-    ax.hist(boot.iloc[:, i], bins=edges, edgecolor="white")
+    title = titles[i]
+    column = boot.columns[i]
+    ax.hist(boot[column], bins=edges, edgecolor="white")
     ax.axvline(original[i], color="darkred", label=f"Исходное значение {original[i]:.2f}")
     ax.set(xlabel=title + ", см", ylabel="Число повторов")
     ax.margins(y=0.25)
